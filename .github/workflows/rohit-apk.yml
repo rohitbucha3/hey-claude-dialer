@@ -28,6 +28,11 @@ jobs:
           distribution: temurin
           cache: gradle
 
+      - name: Unit tests
+        # The contact-matching rules are covered here. If these fail the APK is not published,
+        # because a wrong call is the whole problem this fork exists to fix.
+        run: ./gradlew testDebugUnitTest --stacktrace
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
@@ -39,6 +44,15 @@ jobs:
           mkdir -p dist
           cp "$APK" "dist/HeyClaudeDialer-${{ github.run_number }}.apk"
           ls -la dist
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-${{ github.run_number }}
+          path: app/build/reports/tests/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
