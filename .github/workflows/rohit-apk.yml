@@ -1,0 +1,60 @@
+name: Build APK for the phone
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rohit-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the build reads the git branch name
+
+      - name: Set up Java JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: temurin
+          cache: gradle
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Collect the APK
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
+          test -n "$APK" || { echo "::error::No APK produced"; exit 1; }
+          mkdir -p dist
+          cp "$APK" "dist/HeyClaudeDialer-${{ github.run_number }}.apk"
+          ls -la dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HeyClaudeDialer-${{ github.run_number }}
+          path: dist/*.apk
+          retention-days: 14
+
+      - name: Publish a release to install from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="apk-${{ github.run_number }}"
+          MSG=$(git log -1 --pretty=%s)
+          gh release create "$TAG" dist/*.apk \
+            --target "${{ github.sha }}" \
+            --title "Hey Claude Dialer ${{ github.run_number }}" \
+            --notes "Open this page on the S26 and tap the .apk to install. Installs alongside the real Dicio, it does not replace it. Commit: ${MSG}"
