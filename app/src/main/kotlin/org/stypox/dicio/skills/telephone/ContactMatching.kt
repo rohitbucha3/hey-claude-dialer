@@ -28,8 +28,11 @@ object ContactMatching {
 
     const val EXACT = 100
     private const val MIN_ACCEPT = 50
-    /** Two people within this of each other are a genuine tie, so ask. */
-    private const val TIE_WINDOW = 6
+    /**
+     * Two people within this of each other are a genuine tie, so ask. Deliberately tight: a
+     * near-miss scoring one step below a better match is not a tie, it is a worse answer.
+     */
+    private const val TIE_WINDOW = 3
 
     data class Candidate<T>(val value: T, val score: Int)
 
@@ -91,14 +94,15 @@ object ContactMatching {
             if (candidate.startsWith(query)) return 62
         }
 
-        // Last resort: a misheard letter or two. Judged by how many letters are wrong, not by a
-        // percentage, so a short name is not written off for one slip.
+        // Last resort: a misheard letter or two. How many letters are wrong decides the score,
+        // not how many were allowed - otherwise "Dodu" scores the same against "Dodo" (one
+        // letter out of a short name) as against "Dodol Sweets" (two out of a longer one), and
+        // the user gets asked to choose between them.
         var fuzzy = 0
         for (word in words) {
-            val allowed = allowedSlips(maxOf(query.length, word.length))
             val distance = levenshtein(query, word)
-            if (distance > allowed) continue
-            val value = MIN_ACCEPT + ((allowed - distance + 1).toDouble() / (allowed + 1) * 10).toInt()
+            if (distance > allowedSlips(maxOf(query.length, word.length))) continue
+            val value = MIN_ACCEPT + maxOf(0, 12 - 4 * distance)
             if (value > fuzzy) fuzzy = value
         }
         return fuzzy
