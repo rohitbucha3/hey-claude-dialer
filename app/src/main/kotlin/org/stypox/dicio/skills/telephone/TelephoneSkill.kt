@@ -43,9 +43,16 @@ class TelephoneSkill(
 
         val ranked = callable.map { ContactMatching.Candidate(it.first, it.first.score) }
         if (ContactMatching.isClearWinner(ranked)) {
-            // One person is clearly the one meant. Call them, on their mobile if they have one.
-            // Having a second number saved is not a reason to make the user choose a person.
             val (contact, numbers) = callable.first()
+            if (contact.score == ContactMatching.EXACT) {
+                // The name was said exactly as it is saved. Asking "shall I call Mom?" when the
+                // user said "call Mom" is the thing that makes an assistant feel slow - Siri
+                // just dials. Anything less than an exact name still gets confirmed, because
+                // ringing the wrong person is worse than one extra question.
+                call(ctx.android, numbers[0])
+                return ConfirmedCallOutput(numbers[0])
+            }
+            // Clearly the right person, but not word-for-word, so check before dialling.
             return ConfirmCallOutput(contact.name, numbers[0], yesNoData)
         }
 
