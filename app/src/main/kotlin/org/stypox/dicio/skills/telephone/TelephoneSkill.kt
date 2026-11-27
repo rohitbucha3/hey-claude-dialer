@@ -23,36 +23,39 @@ class TelephoneSkill(
             is Telephone.Dial -> inputData.who?.trim { it <= ' ' } ?: ""
         }
         val contacts = Contact.getFilteredSortedContacts(contentResolver, userContactName)
-        val validContacts = ArrayList<Pair<String, List<String>>>()
 
-        var i = 0
-        while (validContacts.size < 5 && i < contacts.size) {
-            val contact = contacts[i]
+        // Contacts with no number at all cannot be called, so they must not be allowed to count
+        // as the runner-up that turns a clear winner into a "tie" and brings up the chooser.
+        val callable = ArrayList<Pair<Contact, List<String>>>()
+        for (contact in contacts) {
             val numbers = contact.getNumbers(contentResolver)
-            if (numbers.isEmpty()) {
-                ++i
-                continue
+            if (numbers.isNotEmpty()) {
+                callable.add(Pair(contact, numbers))
             }
-            if (validContacts.isEmpty()
-                && contact.distance < 3
-                && numbers.size == 1 // it has just one number
-                && (contacts.size <= i + 1 // the next contact has a distance higher by 3+
-                        || contacts[i + 1].distance - 2 > contact.distance)
-            ) {
-                // very close match with just one number and without distance ties: call it directly
-                return ConfirmCallOutput(contact.name, numbers[0], yesNoData)
+            if (callable.size >= 5) {
+                break
             }
-            validContacts.add(Pair(contact.name, numbers))
-            ++i
         }
 
-        if (validContacts.size == 1 // there is exactly one valid contact and ...
-            // ... either it has exactly one number, or we would be forced (because no number parser
-            // is available) to use ContactChooserName, which only uses the first phone number
-            // anyway
-            && (validContacts[0].second.size == 1 || ctx.parserFormatter == null)
-        ) {
-            // not a good enough match, but since we have only this, call it directly
+        if (callable.isEmpty()) {
+            return TelephoneOutput(listOf(), yesNoData)
+        }
+
+        val ranked = callable.map { ContactMatching.Candidate(it.first, it.first.score) }
+        if (ContactMatching.isClearWinner(ranked)) {
+            // One person is clearly the one meant. Call them, on their mobile if they have one.
+            // Having a second number saved is not a reason to make the user choose a person.
+            val (contact, numbers) = callable.first()
+            return ConfirmCallOutput(contact.name, numbers[0], yesNoData)
+        }
+
+        val validContacts = ArrayList<Pair<String, List<String>>>()
+        for ((contact, numbers) in callable) {
+            validContacts.add(Pair(contact.name, numbers))
+        }
+
+        if (validContacts.size == 1) {
+            // Only one person could be meant at all, so do not ask which person.
             val contact = validContacts[0]
             return ConfirmCallOutput(contact.first, contact.second[0], yesNoData)
         }

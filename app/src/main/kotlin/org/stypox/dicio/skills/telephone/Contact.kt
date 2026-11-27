@@ -3,10 +3,9 @@ package org.stypox.dicio.skills.telephone
 import android.content.ContentResolver
 import android.provider.ContactsContract
 import android.util.Log
-import org.stypox.dicio.util.StringUtils
 import java.util.regex.Pattern
 
-class Contact(val name: String, val distance: Int, private val id: String) {
+class Contact(val name: String, val score: Int, private val id: String) {
     fun getNumbers(contentResolver: ContentResolver): List<String> {
         val numbers: MutableList<String> = ArrayList()
         try {
@@ -17,16 +16,26 @@ class Contact(val name: String, val distance: Int, private val id: String) {
                 val cleanedNumbers: MutableSet<String> = HashSet() // used to check for duplication
                 val numberColumnIndex = phoneNumberCursor
                     .getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val typeColumnIndex = phoneNumberCursor
+                    .getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+                val mobileNumbers: MutableList<String> = ArrayList()
+                val otherNumbers: MutableList<String> = ArrayList()
                 while (phoneNumberCursor.moveToNext()) {
                     val number = phoneNumberCursor.getString(numberColumnIndex)
                     if (!number.isNullOrEmpty()) {
                         val cleanedNumber = NUMBER_CLEANER.matcher(number).replaceAll("")
                         if (!cleanedNumbers.contains(cleanedNumber)) {
-                            numbers.add(number)
+                            val isMobile = typeColumnIndex >= 0 &&
+                                phoneNumberCursor.getInt(typeColumnIndex) ==
+                                ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+                            if (isMobile) mobileNumbers.add(number) else otherNumbers.add(number)
                             cleanedNumbers.add(cleanedNumber) // prevent duplicated numbers
                         }
                     }
                 }
+                // Mobile first: a saved landline should never win over a mobile.
+                numbers.addAll(mobileNumbers)
+                numbers.addAll(otherNumbers)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Could not get numbers for contact $name", e)
@@ -40,11 +49,17 @@ class Contact(val name: String, val distance: Int, private val id: String) {
                 + " IS NOT NULL AND " + ContactsContract.CommonDataKinds.Phone.CONTACT_ID + " = ?")
         private val NUMBER_CLEANER = Pattern.compile("\\D")
 
+        /**
+         * Every contact that has a name, ranked against what was said, best first.
+         *
+         * The ranking lives in [ContactMatching] so it can be unit tested without a phone -
+         * which is how the "it offered me five Moms" bug was found and fixed.
+         */
         fun getFilteredSortedContacts(
             contentResolver: ContentResolver,
             userContactName: String
         ): List<Contact> {
-            val contacts: MutableList<Contact> = ArrayList()
+            val all: MutableList<Pair<String, String>> = ArrayList()
             contentResolver.query(
                 ContactsContract.Contacts.CONTENT_URI,
                 null, null, null, null
@@ -56,16 +71,14 @@ class Contact(val name: String, val distance: Int, private val id: String) {
                 while (contactCursor.moveToNext()) {
                     val name = contactCursor.getString(contactNameColumnIndex)
                     val id = contactCursor.getString(contactIdColumnIndex)
-                    if (name != null) {
-                        val distance = StringUtils.contactStringDistance(name, userContactName)
-                        if (distance < 0) {
-                            contacts.add(Contact(name, distance, id))
-                        }
+                    if (name != null && id != null) {
+                        all.add(Pair(name, id))
                     }
                 }
             }
-            contacts.sortWith { c1, c2 -> c1.distance.compareTo(c2.distance) }
-            return contacts
+            return ContactMatching.rank(userContactName, all) { it.first }
+                .map { Contact(it.value.first, it.score, it.value.second) }
         }
+
     }
 }
